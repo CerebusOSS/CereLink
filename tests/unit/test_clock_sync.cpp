@@ -892,3 +892,48 @@ TEST(ClockSyncTest, DriftSlopeExtrapolatesBetweenProbes) {
     ASSERT_TRUE(roundtrip.has_value());
     EXPECT_NEAR(static_cast<double>(tp_to_ns(*roundtrip)), static_cast<double>(query_local), 2.0);
 }
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+// Queued replies vs. block-latched replies (probeSpreadOk)
+///////////////////////////////////////////////////////////////////////////////////////////////////
+
+namespace {
+// A probe sent at host time t1_ns that the device answers after a 150 us outbound trip, whose
+// reply then takes `return_ns` to come back (queuing shows up here).
+void addProbe(ClockSync& sync, int64_t t1_ns, int64_t return_ns, int64_t device_err_ns = 0) {
+    const int64_t t3_host = t1_ns + 150'000;
+    sync.addProbeSample(tp_from_ns(t1_ns),
+                        static_cast<uint64_t>(t3_host + TRUE_OFFSET_NS + device_err_ns),
+                        tp_from_ns(t3_host + return_ns));
+}
+}  // anonymous namespace
+
+// Configuring channels right after connect queues a few probe replies by tens of ms.  Their
+// offsets read low by about rtt/2, which the round trips explain.  They must not disqualify the
+// probe path for the whole max_probe_age window (the session would sit on the data-packet floor,
+// ~0.4 ms off, for 15 s and then step).
+TEST(ClockSyncProbeSpreadTest, QueuedRepliesDoNotDisqualifyProbePath) {
+    ClockSync sync;
+    addProbe(sync, HOST_NOW_NS, 30'000'000);                  // queued 30 ms
+    addProbe(sync, HOST_NOW_NS + 25'000'000, 22'000'000);     // queued 22 ms
+    for (int k = 2; k < 8; ++k)
+        addProbe(sync, HOST_NOW_NS + k * 25'000'000LL, 150'000);
+    EXPECT_TRUE(sync.probesAreReliable());
+    ASSERT_TRUE(sync.getInternalOffsetNs().has_value());
+    EXPECT_NEAR(static_cast<double>(*sync.getInternalOffsetNs() - TRUE_OFFSET_NS), 0.0, 50'000.0);
+    // The committed offset slews onto it within ~2 s of 100 ms probes (not 15 s).
+    for (int k = 0; k < 20; ++k)
+        addProbe(sync, HOST_NOW_NS + 200'000'000LL + k * 100'000'000LL, 150'000);
+    ASSERT_TRUE(sync.getOffsetNs().has_value());
+    EXPECT_NEAR(static_cast<double>(*sync.getOffsetNs() - TRUE_OFFSET_NS), 0.0, 1'000'000.0);
+}
+
+// A device that latches its reply times to transmit blocks (Gemini NSP) spreads its offsets far
+// beyond what similar round trips can explain: still unreliable.
+TEST(ClockSyncProbeSpreadTest, BlockLatchedRepliesStayUnreliable) {
+    ClockSync sync;
+    for (int k = 0; k < 8; ++k)
+        addProbe(sync, HOST_NOW_NS + k * 100'000'000LL, 150'000 + (k % 2) * 1'000'000,
+                 -(k % 4) * 60'000'000LL);
+    EXPECT_FALSE(sync.probesAreReliable());
+}
