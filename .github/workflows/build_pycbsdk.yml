@@ -128,7 +128,7 @@ jobs:
           delocate-wheel -v pycbsdk/dist/*.whl
 
       - name: Upload wheel
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pycbsdk-${{ matrix.config.name }}
           path: pycbsdk/dist/*.whl
@@ -146,7 +146,7 @@ jobs:
           python-version: '3.13'
       - run: pip install build setuptools-scm
       - run: cd pycbsdk && python -m build --sdist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: pycbsdk-sdist
           path: pycbsdk/dist/*.tar.gz
