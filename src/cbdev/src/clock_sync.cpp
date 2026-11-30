@@ -614,14 +614,23 @@ bool ClockSync::probeSpreadOk() const {
     // enough evidence to declare the probe path reliable.
     if (m_probe_samples.size() < m_config.min_reliable_probes)
         return false;
+    // Judge only the spread the round trips cannot explain (as bestProbe's uncertainty does):
+    // a reply queued behind configuration traffic legitimately reads up to rtt/2 low, and a few
+    // such probes right after connect would otherwise disqualify the probe path for a whole
+    // max_probe_age window.  A device that latches replies to transmit blocks (Gemini NSP)
+    // still spreads far beyond what its round trips explain.
     int64_t lo = m_probe_samples.front().offset_ns;
     int64_t hi = lo;
+    int64_t rtt_lo = m_probe_samples.front().rtt_ns;
+    int64_t rtt_hi = rtt_lo;
     for (const auto& p : m_probe_samples) {
         lo = std::min(lo, p.offset_ns);
         hi = std::max(hi, p.offset_ns);
+        rtt_lo = std::min(rtt_lo, p.rtt_ns);
+        rtt_hi = std::max(rtt_hi, p.rtt_ns);
     }
     constexpr int64_t RELIABLE_THRESHOLD_NS = 10'000'000;  // 10 ms
-    return (hi - lo) < RELIABLE_THRESHOLD_NS;
+    return (hi - lo) - (rtt_hi - rtt_lo) / 2 < RELIABLE_THRESHOLD_NS;
 }
 
 void ClockSync::pruneExpired(time_point now) {

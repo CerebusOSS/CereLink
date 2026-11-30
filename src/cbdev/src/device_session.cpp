@@ -1330,11 +1330,11 @@ Result<void> DeviceSession::sendClockProbe() {
         pending.t1_local = now;
         pending.active = true;
         pending.timesync = kind != Impl::ProbeKind::NPlay;
-        if (pending.timesync) {
+        // Both probe kinds carry this back: TIMESYNC as t1_client_tx, nPlay as the echoed .stime.
+        pending.t1_echo = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
+        if (pending.timesync)
             pending.id = m_impl->timesync_next_id++;
-            pending.t1_echo = static_cast<uint64_t>(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
-        }
     }
 
     auto stampT1 = [this, now] {
@@ -2121,7 +2121,15 @@ void DeviceSession::updateConfigFromBuffer(const void* buffer, const size_t byte
                 // TIMESYNC).  The device time is header->time, the stale sample time
                 // from the device's previous main loop iteration, plus a fixed allowance.
                 std::lock_guard<std::mutex> lock(m_impl->clock_probe_mutex);
-                if (m_impl->pending_clock_probe.active && !m_impl->pending_clock_probe.timesync) {
+                // The device echoes the probe's .stime.  A reply carrying an earlier probe's stime
+                // is a late answer to a probe that was superseded (replies queue behind
+                // configuration traffic); pairing it with the newer probe's t1 shifts the offset
+                // by half the probe interval, so drop it.  A zero stime (no echo) keeps the old rule.
+                const auto echoed_stime = reinterpret_cast<const cbPKT_NPLAY*>(buff_bytes + offset)->stime;
+                const bool stale_reply = echoed_stime != 0 &&
+                                         echoed_stime < m_impl->pending_clock_probe.t1_echo;
+                if (m_impl->pending_clock_probe.active && !m_impl->pending_clock_probe.timesync &&
+                    !stale_reply) {
                     // 210 us: replayed over recorded probes against PTP ground truth with stock 7.8 Hub1 on Linux,
                     // this centred the estimate (-1 us at 256 channels, +17 us at 1 channel; 165 us read
                     // -56 / -38 us).  A Mac mini read -31..+46 us, depending on traffic and CPU load.
