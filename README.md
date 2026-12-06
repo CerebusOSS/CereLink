@@ -98,3 +98,7 @@ pre-commit install
 3. Open an issue
 
 This is a community project and is not officially supported by Blackrock Neurotech.
+
+## Acknowledgments
+
+CereLink was originally created by Ehsan Azar. The current library is a rewrite led by Chadwick Boulay.
